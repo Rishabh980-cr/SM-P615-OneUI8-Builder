@@ -1,0 +1,78 @@
+#!/sbin/sh
+# TWRP / OrangeFox flasher script for Galaxy Tab S6 Lite LTE (SM-P615 / gta4xl)
+
+OUTFD="$2"
+ZIPFILE="$3"
+
+ui_print() {
+    echo "ui_print $1" > /proc/self/fd/"$OUTFD"
+    echo "ui_print" > /proc/self/fd/"$OUTFD"
+}
+
+abort() {
+    ui_print "ERROR: $1"
+    exit 1
+}
+
+ui_print "=========================================="
+ui_print "  GalaxyPort One UI 8 for SM-P615 (gta4xl)"
+ui_print "=========================================="
+
+TMPDIR=/tmp/p615_install
+rm -rf "$TMPDIR"
+mkdir -p "$TMPDIR"
+
+# Verify device codename if available
+DEVICE="$(getprop ro.product.device)"
+if [ -n "$DEVICE" ] && [ "$DEVICE" != "gta4xl" ] && [ "$DEVICE" != "gta4xlxx" ]; then
+    ui_print "WARNING: Detected device '$DEVICE' (expected 'gta4xl' / SM-P615)."
+fi
+
+ui_print "- Extracting boot, dtbo, and vbmeta..."
+unzip -o "$ZIPFILE" boot.img dtbo.img vbmeta_disabled.img -d "$TMPDIR" >/dev/null 2>&1 || true
+
+# Stream super.img directly to block device to avoid exhausting /tmp RAM
+SUPER_DEV="/dev/block/by-name/super"
+[ -e "$SUPER_DEV" ] || SUPER_DEV="/dev/block/platform/13500000.dwmmc0/by-name/super"
+[ -e "$SUPER_DEV" ] || abort "Could not locate super block device!"
+
+if unzip -l "$ZIPFILE" | grep -q "super.img.xz"; then
+    ui_print "- Streaming and flashing super partition (please wait)..."
+    unzip -p "$ZIPFILE" super.img.xz | xz -dc > "$SUPER_DEV" || abort "Failed to flash super.img.xz"
+elif unzip -l "$ZIPFILE" | grep -q "super.img"; then
+    ui_print "- Streaming super partition..."
+    unzip -p "$ZIPFILE" super.img > "$SUPER_DEV" || abort "Failed to flash super.img"
+else
+    abort "super.img not found in zip!"
+fi
+
+# Flash boot, dtbo, vbmeta
+BOOT_DEV="/dev/block/by-name/boot"
+[ -e "$BOOT_DEV" ] || BOOT_DEV="/dev/block/platform/13500000.dwmmc0/by-name/boot"
+if [ -f "$TMPDIR/boot.img" ] && [ -e "$BOOT_DEV" ]; then
+    ui_print "- Flashing SM-P615 kernel & ramdisk (boot.img)..."
+    dd if="$TMPDIR/boot.img" of="$BOOT_DEV" bs=4M || abort "Failed to flash boot.img"
+fi
+
+DTBO_DEV="/dev/block/by-name/dtbo"
+[ -e "$DTBO_DEV" ] || DTBO_DEV="/dev/block/platform/13500000.dwmmc0/by-name/dtbo"
+if [ -f "$TMPDIR/dtbo.img" ] && [ -e "$DTBO_DEV" ]; then
+    ui_print "- Flashing SM-P615 dtbo.img..."
+    dd if="$TMPDIR/dtbo.img" of="$DTBO_DEV" bs=1M || abort "Failed to flash dtbo.img"
+fi
+
+VBMETA_DEV="/dev/block/by-name/vbmeta"
+[ -e "$VBMETA_DEV" ] || VBMETA_DEV="/dev/block/platform/13500000.dwmmc0/by-name/vbmeta"
+if [ -f "$TMPDIR/vbmeta_disabled.img" ] && [ -e "$VBMETA_DEV" ]; then
+    ui_print "- Flashing vbmeta_disabled.img..."
+    dd if="$TMPDIR/vbmeta_disabled.img" of="$VBMETA_DEV" bs=4096 || abort "Failed to flash vbmeta"
+fi
+
+ui_print "- Cleaning up temporary files..."
+rm -rf "$TMPDIR"
+
+ui_print "=========================================="
+ui_print "  Flash complete! If coming from stock,"
+ui_print "  Format Data (yes) in TWRP before reboot."
+ui_print "=========================================="
+exit 0

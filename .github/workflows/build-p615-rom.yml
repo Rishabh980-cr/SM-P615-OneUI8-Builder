@@ -1,0 +1,288 @@
+name: Build SM-P615 One UI 8 ROM
+
+on:
+  workflow_dispatch:
+    inputs:
+      STOCK_CSC:
+        description: "SM-P615 stock CSC region (for vendor, dtbo, RRO overlays)"
+        required: true
+        default: "EUX"
+
+      TARGET_DEVICE:
+        description: "Source One UI 8 device model (e.g., SM-P625 = Tab S6 Lite 2024 LTE)"
+        required: true
+        default: "SM-P625"
+
+      TARGET_CSC_OR_URL:
+        description: "Source CSC code (e.g., EUX) or direct firmware download URL"
+        required: true
+        default: "EUX"
+
+      TARGET_FW_VERSION:
+        description: "Optional specific target firmware version (PDA/CSC/MODEM)"
+        required: false
+        default: ""
+
+      BUILD_KERNEL:
+        description: "Compile LineageOS exynos9611-gta4xl kernel + dtbo + patched boot.img"
+        required: true
+        type: choice
+        options:
+          - "True"
+          - "False"
+        default: "True"
+
+      USE_UI_8_TETHERING_APEX:
+        description: "Use BPF-compatible Tethering APEX for Linux 4.14 kernel"
+        required: true
+        type: choice
+        options:
+          - "True"
+          - "False"
+        default: "True"
+
+      OUTPUT_FILESYSTEM:
+        description: "Filesystem for system/product images (ext4 matches stock fstab)"
+        required: true
+        type: choice
+        options:
+          - "ext4"
+          - "erofs"
+        default: "ext4"
+
+      DEBLOAT_ROM:
+        description: "Debloat ROM apps"
+        required: true
+        type: choice
+        options:
+          - "True"
+          - "False"
+        default: "True"
+
+      KEEP_SPEN_AIRCOMMAND:
+        description: "Keep S Pen Air Command"
+        required: true
+        type: choice
+        options:
+          - "True"
+          - "False"
+        default: "True"
+
+      KEEP_SAMSUNG_DEX:
+        description: "Keep Samsung DeX (recommended for tablets)"
+        required: true
+        type: choice
+        options:
+          - "True"
+          - "False"
+        default: "True"
+
+      SIM_SLOTS_COUNT:
+        description: "SIM slot count for SM-P615"
+        required: true
+        default: "1"
+
+      PATCH_BLUETOOTH_LIBRARY:
+        description: "Apply BluetoothLibraryPatcher"
+        required: true
+        type: choice
+        options:
+          - "True"
+          - "False"
+        default: "True"
+
+      PATCH_FLAG_SECURE:
+        description: "Bypass FLAG_SECURE screenshots"
+        required: true
+        type: choice
+        options:
+          - "True"
+          - "False"
+        default: "True"
+
+      PATCH_SECURE_FOLDER:
+        description: "Patch Samsung Secure Folder"
+        required: true
+        type: choice
+        options:
+          - "True"
+          - "False"
+        default: "True"
+
+jobs:
+  build-p615:
+    name: Build One UI 8 for SM-P615 (gta4xl)
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Free runner disk space
+        uses: rokibhasansagar/slimhub_actions@v25.42.5
+
+      - name: Checkout SM-P615 builder repository
+        uses: actions/checkout@v4
+        with:
+          path: builder
+
+      - name: Clone MerPen44/QuantumROM toolchain
+        run: |
+          git clone --depth=1 https://github.com/MerPen44/QuantumROM.git quantum
+          git clone --depth=1 https://github.com/SN-Abdullah-Al-Noman/GoFileDownloader.git quantum/GoFileDownloader
+          chmod +x builder/scripts/*.sh
+
+      - name: Install build and kernel dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            p7zip-full lz4 liblz4-1 liblz4-dev libzstd1 libzstd-dev build-essential \
+            android-sdk-libsparse-utils f2fs-tools fuse2fs fuse e2fsprogs erofs-utils \
+            python3 python3-pip zipalign unzip openjdk-21-jdk jq perl xxd kmod \
+            curl wget brotli pv bc cpio xz-utils \
+            clang lld llvm gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi \
+            binutils-aarch64-linux-gnu bison flex libssl-dev libelf-dev \
+            device-tree-compiler swig libncurses-dev
+          pip3 install -r quantum/GoFileDownloader/requirements.txt
+
+      - name: Set build environment variables
+        run: |
+          QUANTUM_DIR="$(pwd)/quantum"
+          BUILDER_DIR="$(pwd)/builder"
+          {
+            echo "QUANTUM_DIR=${QUANTUM_DIR}"
+            echo "BUILDER_DIR=${BUILDER_DIR}"
+            echo "STOCK_DEVICE=SM-P615"
+            echo "TARGET_DEVICE=${{ inputs.TARGET_DEVICE }}"
+            echo "TARGET_DEVICE_CSC_OR_DOWNLOAD_LINK=${{ inputs.TARGET_CSC_OR_URL }}"
+            echo "TARGET_FW_VERSION=${{ inputs.TARGET_FW_VERSION }}"
+            echo "FIRM_DIR=${QUANTUM_DIR}/FW/${{ inputs.TARGET_DEVICE }}"
+            echo "OUT_DIR=${QUANTUM_DIR}/OUT"
+            echo "WORK_DIR=${QUANTUM_DIR}/WORK"
+            echo "DEVICES_DIR=${QUANTUM_DIR}/QuantumROM/Devices"
+            echo "APKTOOL=${QUANTUM_DIR}/bin/java/apktool.jar"
+            echo "VNDKS_COLLECTION=${QUANTUM_DIR}/QuantumROM/vndks"
+            echo "USE_UI_8_TETHERING_APEX=${{ inputs.USE_UI_8_TETHERING_APEX }}"
+            echo "OUTPUT_FILESYSTEM=${{ inputs.OUTPUT_FILESYSTEM }}"
+            echo "DEBLOAT_ROM=${{ inputs.DEBLOAT_ROM }}"
+            echo "DEBLOAT_SAMSUNG_BIXBY=True"
+            echo "DEBLOAT_SAMSUNG_DEX=$([ '${{ inputs.KEEP_SAMSUNG_DEX }}' = 'True' ] && echo False || echo True)"
+            echo "ADD_CHINA_SMART_MANAGER=False"
+            echo "ADD_SAMSUNG_FLAGSHIP_APPS=True"
+            echo "ADD_CUSTOM_FEATURES=True"
+            echo "PATCH_FLAG_SECURE=${{ inputs.PATCH_FLAG_SECURE }}"
+            echo "PATCH_SECURE_FOLDER=${{ inputs.PATCH_SECURE_FOLDER }}"
+            echo "PATCH_BLUETOOTH_LIBRARY=${{ inputs.PATCH_BLUETOOTH_LIBRARY }}"
+          } >> "$GITHUB_ENV"
+          mkdir -p "${QUANTUM_DIR}/FW" "${QUANTUM_DIR}/OUT" "${QUANTUM_DIR}/WORK"
+
+      - name: Prepare SM-P615 device profile & stock assets
+        run: |
+          bash "$BUILDER_DIR/scripts/prepare_p615_device.sh" \
+            "$QUANTUM_DIR" \
+            "$BUILDER_DIR" \
+            "${{ inputs.STOCK_CSC }}" \
+            "${{ inputs.SIM_SLOTS_COUNT }}" \
+            "${{ inputs.KEEP_SPEN_AIRCOMMAND }}"
+
+      - name: Build SM-P615 gta4xl kernel, dtbo, and patched boot.img
+        if: inputs.BUILD_KERNEL == 'True'
+        run: |
+          bash "$BUILDER_DIR/scripts/build_p615_boot.sh" \
+            "$QUANTUM_DIR" \
+            "$BUILDER_DIR" \
+            "$OUT_DIR"
+
+      - name: Download target One UI 8 firmware (${{ inputs.TARGET_DEVICE }})
+        working-directory: ${{ env.QUANTUM_DIR }}
+        run: |
+          source "${QUANTUM_DIR}/scripts/QuantumRom.sh"
+          DOWNLOAD_FIRMWARE "$TARGET_DEVICE" "$TARGET_DEVICE_CSC_OR_DOWNLOAD_LINK" "$FIRM_DIR" "$TARGET_FW_VERSION"
+
+      - name: Extract target firmware & super partitions
+        working-directory: ${{ env.QUANTUM_DIR }}
+        run: |
+          source "${QUANTUM_DIR}/scripts/QuantumRom.sh"
+          EXTRACT_FIRMWARE "$FIRM_DIR"
+          EXTRACT_SUPER_IMG "$FIRM_DIR"
+
+          rm -rf "$FIRM_DIR"/*_b.img
+          for img in "$FIRM_DIR"/*_a.img; do
+              [ -f "$img" ] || continue
+              mv -f "$img" "${img%_a.img}.img"
+          done
+
+          find "$FIRM_DIR" -mindepth 1 -maxdepth 1 \
+              ! -name 'product.img' \
+              ! -name 'system.img' \
+              ! -name 'system_ext.img' \
+              -exec rm -rf {} +
+
+          sudo bash -c 'source "'"${QUANTUM_DIR}"'/scripts/QuantumRom.sh"; EXTRACT_FIRMWARE_IMG "'"$FIRM_DIR"'" "all"'
+          sudo chown -R "$(id -u):$(id -g)" "$FIRM_DIR"
+          chmod -R u+rwX "$FIRM_DIR"
+          rm -rf "$FIRM_DIR"/*.img
+
+      - name: Debloat & apply SM-P615 device patches
+        working-directory: ${{ env.QUANTUM_DIR }}
+        run: |
+          source "${QUANTUM_DIR}/scripts/debloat.sh"
+          source "${QUANTUM_DIR}/scripts/QuantumRom.sh"
+
+          if [ "$DEBLOAT_ROM" = "True" ]; then
+              DEBLOAT "$FIRM_DIR"
+          fi
+          DEBLOAT_SAMSUNG_BIXBY_APPS "$FIRM_DIR"
+          if [ "$DEBLOAT_SAMSUNG_DEX" = "True" ]; then
+              DEBLOAT_SAMSUNG_DEX_APPS "$FIRM_DIR"
+          fi
+
+          APPLY_STOCK_CONFIG "$STOCK_DEVICE" "$FIRM_DIR"
+          DECOMPILE "$APKTOOL" "$FIRM_DIR/system/system/framework" "$FIRM_DIR/system/system/framework/ssrm.jar" "$WORK_DIR"
+          PATCH_SSRM "$WORK_DIR/ssrm"
+          RECOMPILE "$APKTOOL" "$FIRM_DIR/system/system/framework" "$WORK_DIR/ssrm" "$WORK_DIR"
+          mv -f "$WORK_DIR/ssrm.jar" "$FIRM_DIR/system/system/framework/"
+
+          ADD_SAMSUNG_OCR_APP "$FIRM_DIR"
+          ADD_SAMSUNG_IMPORTANT_APPS "$FIRM_DIR"
+          ADD_SAMSUNG_FULL_PHOTOEDITOR_APP "$FIRM_DIR"
+          APPLY_CUSTOM_FEATURES "$FIRM_DIR"
+
+          INSTALL_FRAMEWORK "$APKTOOL" "$FIRM_DIR/system/system/framework/framework-res.apk"
+          DECOMPILE "$APKTOOL" "$FIRM_DIR/system/system/framework" "$FIRM_DIR/system/system/framework/services.jar" "$WORK_DIR"
+          [ "$PATCH_FLAG_SECURE" = "True" ] && PATCH_FLAG_SECURE "$FIRM_DIR" "$WORK_DIR/services"
+          [ "$PATCH_SECURE_FOLDER" = "True" ] && PATCH_SECURE_FOLDER "$FIRM_DIR" "$WORK_DIR/services"
+          PATCH_APK_SHARED_USER_ID_VERIFICATION "$FIRM_DIR" "$WORK_DIR/services"
+          RECOMPILE "$APKTOOL" "$FIRM_DIR/system/system/framework" "$WORK_DIR/services" "$WORK_DIR"
+          mv -f "$WORK_DIR/services.jar" "$FIRM_DIR/system/system/framework/"
+
+          [ "$PATCH_BLUETOOTH_LIBRARY" = "True" ] && PATCH_BT_LIB "$FIRM_DIR" "$WORK_DIR"
+          PATCH_SELINUX "$FIRM_DIR"
+          DISABLE_SECURITY "$FIRM_DIR"
+
+          # Ensure LTE / RIL properties are preserved for SM-P615
+          BUILD_PROP "$FIRM_DIR" "system" "ro.telephony.sim_slots.count" "${{ inputs.SIM_SLOTS_COUNT }}"
+          BUILD_PROP "$FIRM_DIR" "system" "ro.radio.noril" "no"
+
+      - name: Build partition images & TWRP flashable zip
+        working-directory: ${{ env.QUANTUM_DIR }}
+        run: |
+          source "${QUANTUM_DIR}/scripts/QuantumRom.sh"
+          B_ID="$(grep -m1 '^ro.system.build.id=' "$FIRM_DIR/system/system/build.prop" | cut -d= -f2 | tr -d '\r')"
+          B_V="$(grep -m1 '^ro.system.build.version.incremental=' "$FIRM_DIR/system/system/build.prop" | cut -d= -f2 | tr -d '\r')"
+          BUILD_PROP "$FIRM_DIR" "system" "ro.build.display.id" "${B_ID} ${B_V}: GalaxyPort SM-P615"
+          BUILD_PROP "$FIRM_DIR" "product" "ro.build.display.id" "${B_ID} ${B_V}: GalaxyPort SM-P615"
+          BUILD_IMG "$FIRM_DIR" "all" "$OUTPUT_FILESYSTEM" "$OUT_DIR"
+
+          bash "$BUILDER_DIR/scripts/package_twrp_zip.sh" \
+            "$QUANTUM_DIR" \
+            "$BUILDER_DIR" \
+            "$OUT_DIR"
+
+      - name: Upload SM-P615 ROM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GalaxyPort-OneUI8-SM-P615
+          path: |
+            ${{ env.OUT_DIR }}/GalaxyPort-OneUI8-SM-P615-TWRP.zip
+            ${{ env.OUT_DIR }}/boot.img
+            ${{ env.OUT_DIR }}/dtbo.img
+            ${{ env.OUT_DIR }}/vbmeta_disabled.img
+          retention-days: 14
