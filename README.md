@@ -25,7 +25,7 @@ Automated ROM & kernel builder adapting the `MerPen44/QuantumROM` + `GalaxyPort`
 
 1. Create a new GitHub repository and push the contents of `SM-P615-OneUI8-Builder/`.
 2. Open the **Actions** tab → select **Build SM-P615 One UI 8 ROM** → click **Run workflow**.
-3. Keep the defaults (`STOCK_CSC=DBT`, `TARGET_DEVICE=SM-P625`, `TARGET_CSC_OR_URL=EUX`, `BUILD_KERNEL=True`, `USE_UI_8_TETHERING_APEX=True`, `OUTPUT_FILESYSTEM=ext4`) or adjust to your region/preferences.
+3. Keep the defaults (`STOCK_CSC=DBT`, `TARGET_DEVICE=SM-P625`, `TARGET_CSC_OR_URL=EUX`, `BUILD_KERNEL=True`, `USE_UI_8_TETHERING_APEX=True`, `OUTPUT_FILESYSTEM=erofs`) or adjust to your region/preferences.
 4. Once finished (~20–35 minutes), download the `GalaxyPort-OneUI8-SM-P615` artifact containing `GalaxyPort-OneUI8-SM-P615-TWRP.zip`.
 
 ---

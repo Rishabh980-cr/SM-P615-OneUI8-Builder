@@ -42,13 +42,13 @@ on:
         default: "True"
 
       OUTPUT_FILESYSTEM:
-        description: "Filesystem for system/product images (ext4 matches stock fstab)"
+        description: "Filesystem for system/product images (erofs fits SM-P615 6.1GB super)"
         required: true
         type: choice
         options:
-          - "ext4"
           - "erofs"
-        default: "ext4"
+          - "ext4"
+        default: "erofs"
 
       DEBLOAT_ROM:
         description: "Debloat ROM apps"

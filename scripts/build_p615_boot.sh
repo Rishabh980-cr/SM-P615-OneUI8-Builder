@@ -113,7 +113,8 @@ if [ -f "${KERNEL_WORK}/dtb.img" ]; then
     cp -f "${KERNEL_WORK}/dtb.img" "${AIK_WORK}/split_img/boot.img-dtb"
 fi
 
-# Patch fstab.exynos9611 in ramdisk: remove avb verification flags & fileencryption
+# Patch fstab.exynos9611 in ramdisk: remove avb verification flags & fileencryption,
+# and add EROFS entries alongside ext4 for dynamic partitions
 FSTAB_PATH="$(find "${AIK_WORK}/ramdisk" -name 'fstab.exynos9611' | head -n1)"
 if [ -n "$FSTAB_PATH" ]; then
     echo "Patching $FSTAB_PATH"
@@ -123,8 +124,13 @@ if [ -n "$FSTAB_PATH" ]; then
     sed -i -E 's/,?fileencryption=[^,\t ]+//g' "$FSTAB_PATH"
     sed -i -E 's/,?metadata_encryption=[^,\t ]+//g' "$FSTAB_PATH"
     sed -i -E 's/,?inlinecrypt//g' "$FSTAB_PATH"
-    # Ensure /data works on both f2fs and ext4 formatted in TWRP if needed
     sed -i -E 's|,wait,check,quota|,wait,check|g' "$FSTAB_PATH"
+
+    for part in system system_ext vendor product odm; do
+        if ! grep -Eq "^${part}[[:space:]]+/${part}[[:space:]]+erofs" "$FSTAB_PATH"; then
+            printf '%s\t/%s\terofs\tro\twait,logical,first_stage_mount\n' "$part" "$part" >> "$FSTAB_PATH"
+        fi
+    done
 fi
 
 echo "=== [5/5] Repacking SM-P615 boot.img via AIK ==="
