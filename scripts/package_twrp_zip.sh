@@ -62,15 +62,35 @@ if [ "$TOTAL_USED" -gt "$GROUP_SIZE" ]; then
 fi
 
 echo "=== Building SM-P615 super.img (${TOTAL_USED} / ${GROUP_SIZE} bytes used) ==="
-"$LPMAKE" \
-    --device "super:${SUPER_SIZE}" \
-    --metadata-size 65536 \
-    --metadata-slots 2 \
-    --group "samsung_dynamic_partitions:${GROUP_SIZE}" \
-    --block-size 4096 \
-    $PARTITIONS \
-    $IMAGES \
+LPMAKE_ARGS=(
+    --device "super:${SUPER_SIZE}"
+    --metadata-size 65536
+    --metadata-slots 2
+    --group "samsung_dynamic_partitions:${GROUP_SIZE}"
+    --block-size 4096
+    $PARTITIONS
+    $IMAGES
     --output "${STAGE_DIR}/super.img"
+)
+
+if "$LPMAKE" --help >/dev/null 2>&1; then
+    "$LPMAKE" "${LPMAKE_ARGS[@]}"
+elif command -v docker >/dev/null 2>&1; then
+    echo "Host GLIBC too old for bundled lpmake; running lpmake inside ubuntu:24.04 container..."
+    docker run --rm \
+        -v "${QUANTUM_DIR}/bin/lp:/lp:ro" \
+        -v "${OUT_DIR}:${OUT_DIR}:ro" \
+        -v "${STAGE_DIR}:${STAGE_DIR}" \
+        ubuntu:24.04 \
+        /lp/lpmake "${LPMAKE_ARGS[@]}"
+else
+    echo "Building static lpmake from LonelyFool/lpunpack_and_lpmake..."
+    LP_SRC="${QUANTUM_DIR}/lp_tools_src"
+    rm -rf "$LP_SRC"
+    git clone --depth=1 https://github.com/LonelyFool/lpunpack_and_lpmake.git "$LP_SRC"
+    (cd "$LP_SRC" && bash make.sh)
+    "${LP_SRC}/lpmake" "${LPMAKE_ARGS[@]}"
+fi
 
 echo "=== Compressing super.img with xz for TWRP zip ==="
 xz -T0 -3 "${STAGE_DIR}/super.img"
