@@ -26,8 +26,23 @@ mkdir -p "$STOCK_FW_DIR" "$DEVICE_DIR/Stock/product/overlay" \
 pushd "$QUANTUM_DIR" >/dev/null
 source "${QUANTUM_DIR}/scripts/QuantumRom.sh"
 
-echo "=== [1/5] Downloading SM-P615 stock firmware (CSC: ${STOCK_CSC}) ==="
-DOWNLOAD_FIRMWARE "SM-P615" "$STOCK_CSC" "$STOCK_FW_DIR"
+echo "=== [1/5] Downloading SM-P615 stock firmware (requested CSC: ${STOCK_CSC}) ==="
+RESOLVED_CSC=""
+for candidate_csc in "$STOCK_CSC" DBT XEF BTU INS; do
+    if "$samloader" check-update --model "SM-P615" --region "$candidate_csc" >/dev/null 2>&1; then
+        RESOLVED_CSC="$candidate_csc"
+        break
+    fi
+    echo "CSC '${candidate_csc}' unavailable for SM-P615, trying fallback..."
+done
+
+if [ -z "$RESOLVED_CSC" ]; then
+    echo "Error: Could not find valid SM-P615 firmware on Samsung FUS."
+    exit 1
+fi
+
+echo "Using SM-P615 stock CSC: ${RESOLVED_CSC}"
+DOWNLOAD_FIRMWARE "SM-P615" "$RESOLVED_CSC" "$STOCK_FW_DIR"
 
 echo "=== [2/5] Extracting archives and preserving boot/dtbo/modem/vbmeta ==="
 for zf in "$STOCK_FW_DIR"/*.zip; do

@@ -6,7 +6,7 @@ on:
       STOCK_CSC:
         description: "SM-P615 stock CSC region (for vendor, dtbo, RRO overlays)"
         required: true
-        default: "EUX"
+        default: "DBT"
 
       TARGET_DEVICE:
         description: "Source One UI 8 device model (e.g., SM-P625 = Tab S6 Lite 2024 LTE)"
