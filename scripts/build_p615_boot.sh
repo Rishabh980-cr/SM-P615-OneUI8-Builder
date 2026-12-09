@@ -129,14 +129,28 @@ fi
 
 echo "=== [5/5] Repacking SM-P615 boot.img via AIK ==="
 export TERM="${TERM:-xterm}"
+mkdir -p "${AIK_WORK}/OUT"
+# MerPen44's AIK fork writes to OUT/ and leaves unsigned-new.img when AVBv2 sigtype is set
+rm -f "${AIK_WORK}/split_img/"*-sigtype "${AIK_WORK}/split_img/"*-avbtype
 ./repackimg.sh
 
-if [ ! -f "${AIK_WORK}/image-new.img" ]; then
-    echo "Error: AIK repackimg.sh did not produce image-new.img!"
+REPACKED_BOOT=""
+for candidate in "${AIK_WORK}/OUT/image-new.img" "${AIK_WORK}/image-new.img" "${AIK_WORK}/OUT/unsigned-new.img"; do
+    if [ -f "$candidate" ]; then
+        REPACKED_BOOT="$candidate"
+        break
+    fi
+done
+
+if [ -z "$REPACKED_BOOT" ]; then
+    echo "Error: AIK repackimg.sh did not produce a repacked boot image!"
     exit 1
 fi
 
-cp -f "${AIK_WORK}/image-new.img" "${OUT_DIR}/boot.img"
+cp -f "$REPACKED_BOOT" "${OUT_DIR}/boot.img"
+if ! tail -c 16 "${OUT_DIR}/boot.img" | grep -q "SEANDROIDENFORCE"; then
+    printf 'SEANDROIDENFORCE' >> "${OUT_DIR}/boot.img"
+fi
 
 popd >/dev/null
 
