@@ -89,7 +89,9 @@ else
     rm -rf "$LP_SRC"
     git clone --depth=1 https://github.com/LonelyFool/lpunpack_and_lpmake.git "$LP_SRC"
     (cd "$LP_SRC" && bash make.sh)
-    "${LP_SRC}/lpmake" "${LPMAKE_ARGS[@]}"
+    BUILT_LPMAKE="${LP_SRC}/bin/lpmake"
+    [ -x "$BUILT_LPMAKE" ] || BUILT_LPMAKE="${LP_SRC}/lpmake"
+    "$BUILT_LPMAKE" "${LPMAKE_ARGS[@]}"
 fi
 
 echo "=== Compressing super.img with xz for TWRP zip ==="
