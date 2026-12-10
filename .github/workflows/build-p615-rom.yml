@@ -263,6 +263,28 @@ jobs:
           BUILD_PROP "$FIRM_DIR" "system" "ro.telephony.sim_slots.count" "${{ inputs.SIM_SLOTS_COUNT }}"
           BUILD_PROP "$FIRM_DIR" "system" "ro.radio.noril" "no"
 
+          # Install stock SM-P615 VNDK v33 APEX (removes incompatible SM-P625 v31 stub)
+          TARGET_SYS_EXT_DIR="$(GET_SYSTEM_EXT_DIR "$FIRM_DIR")"
+          [ -n "$TARGET_SYS_EXT_DIR" ] || TARGET_SYS_EXT_DIR="${FIRM_DIR}/system/system/system_ext"
+          mkdir -p "${TARGET_SYS_EXT_DIR}/apex"
+          rm -f "${TARGET_SYS_EXT_DIR}/apex/com.android.vndk.v31.apex"
+          cp -f "${QUANTUM_DIR}/P615_ASSETS/com.android.vndk.v33.apex" "${TARGET_SYS_EXT_DIR}/apex/com.android.vndk.v33.apex"
+          chmod 0644 "${TARGET_SYS_EXT_DIR}/apex/com.android.vndk.v33.apex"
+
+          # Apply verified Exynos 9611 / SM-P610 One UI 8 EGL, SurfaceFlinger, eBPF, BT, WFD & PageSize props
+          BUILD_PROP "$FIRM_DIR" "system" "ro.hardware.egl" "mali"
+          BUILD_PROP "$FIRM_DIR" "system" "debug.sf.disable_client_composition_cache" "1"
+          BUILD_PROP "$FIRM_DIR" "system" "debug.sf.enable_hwc_vds" "0"
+          BUILD_PROP "$FIRM_DIR" "system" "ro.surface_flinger.force_hwc_copy_for_virtual_displays" "false"
+          BUILD_PROP "$FIRM_DIR" "system" "debug.sf.latch_unsignaled" "1"
+          BUILD_PROP "$FIRM_DIR" "system" "persist.net.ebpf.disabled" "1"
+          BUILD_PROP "$FIRM_DIR" "system" "ro.kernel.ebpf.supported" "false"
+          BUILD_PROP "$FIRM_DIR" "system" "bpf.progs_loaded" "1"
+          BUILD_PROP "$FIRM_DIR" "system" "persist.bluetooth.a2dp_offload.disabled" "true"
+          BUILD_PROP "$FIRM_DIR" "system" "wlan.wfd.hdcp" "disable"
+          BUILD_PROP "$FIRM_DIR" "product" "ro.product.cpu.pagesize.max" "4096"
+          BUILD_PROP "$FIRM_DIR" "product" "ro.product.page_size" "4096"
+
           # Clean SELinux CILs (heatmap_default, nlmsg xperms) & record shipped VNDK version
           bash "$BUILDER_DIR/scripts/patch_p615_cil.sh" "$FIRM_DIR" "$OUT_DIR"
 

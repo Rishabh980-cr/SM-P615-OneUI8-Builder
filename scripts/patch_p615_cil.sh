@@ -39,6 +39,9 @@ for cil in sorted(firm.rglob('*.cil')):
     changed = False
     for line in lines:
         s = line.strip()
+        if s.startswith(';;*'):
+            new_lines.append(line)
+            continue
         if 'heatmap_default' in s:
             total_heatmap += 1
             changed = True
@@ -55,20 +58,35 @@ for cil in sorted(firm.rglob('*.cil')):
 print(f"Removed {total_heatmap} heatmap_default lines and {total_nlmsg} nlmsg xperm lines.")
 PYEOF
 
-# Collect system/system_ext/product CILs for CI secilc validation
+# Collect system/system_ext/product CILs and SHA256 manifests for CI secilc compilation
 for rel in \
     "system/system/etc/selinux/plat_sepolicy.cil" \
     "system/system/etc/selinux/mapping/33.0.cil" \
+    "system/system/etc/selinux/mapping/33.0.compat.cil" \
     "system/system/system_ext/etc/selinux/system_ext_sepolicy.cil" \
     "system/system/system_ext/etc/selinux/mapping/33.0.cil" \
+    "system/system/system_ext/etc/selinux/mapping/33.0.compat.cil" \
     "system_ext/etc/selinux/system_ext_sepolicy.cil" \
     "system_ext/etc/selinux/mapping/33.0.cil" \
+    "system_ext/etc/selinux/mapping/33.0.compat.cil" \
     "product/etc/selinux/product_sepolicy.cil" \
-    "product/etc/selinux/mapping/33.0.cil"; do
+    "product/etc/selinux/mapping/33.0.cil" \
+    "product/etc/selinux/mapping/33.0.compat.cil"; do
     src="${FIRM_DIR}/${rel}"
     if [ -f "$src" ]; then
         flat="$(echo "$rel" | tr '/' '_')"
         cp -f "$src" "${STAGE_DIR}/${flat}"
+    fi
+done
+
+for sha_rel in \
+    "system/system/etc/selinux/plat_sepolicy_and_mapping.sha256" \
+    "system/system/system_ext/etc/selinux/system_ext_sepolicy_and_mapping.sha256" \
+    "system_ext/etc/selinux/system_ext_sepolicy_and_mapping.sha256" \
+    "product/etc/selinux/product_sepolicy_and_mapping.sha256"; do
+    src="${FIRM_DIR}/${sha_rel}"
+    if [ -f "$src" ]; then
+        cp -f "$src" "${STAGE_DIR}/$(basename "$sha_rel")"
     fi
 done
 

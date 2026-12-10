@@ -153,6 +153,20 @@ if [ -d "${STOCK_FW_DIR}/system/system/media" ]; then
         -exec cp -f {} "${DEVICE_DIR}/Stock/system/system/media/" \;
 fi
 
+# Preserve stock SM-P615 com.android.vndk.v33.apex (required by SM-P615 vendor v33 binaries:
+# vndservicemanager, audio HAL, libGLES_mali, etc.; SM-P625 only ships v31).
+VNDK33_SRC="$(find "${STOCK_FW_DIR}" -name 'com.android.vndk.v33.apex' -type f -print -quit 2>/dev/null || true)"
+if [ -z "$VNDK33_SRC" ] && [ -f "${STOCK_FW_DIR}/system_ext.img" ]; then
+    EXTRACT_FIRMWARE_IMG "$STOCK_FW_DIR" "system_ext"
+    VNDK33_SRC="$(find "${STOCK_FW_DIR}" -name 'com.android.vndk.v33.apex' -type f -print -quit 2>/dev/null || true)"
+fi
+if [ -z "$VNDK33_SRC" ] || [ ! -f "$VNDK33_SRC" ]; then
+    echo "Error: Stock SM-P615 firmware is missing com.android.vndk.v33.apex!"
+    exit 1
+fi
+cp -f "$VNDK33_SRC" "${ASSETS_DIR}/com.android.vndk.v33.apex"
+echo "Preserved SM-P615 VNDK v33 APEX ($(stat -c%s "${ASSETS_DIR}/com.android.vndk.v33.apex") bytes) -> ${ASSETS_DIR}/com.android.vndk.v33.apex"
+
 # Clean up temporary extracted stock system/product to save disk space
 rm -rf "$STOCK_FW_DIR"
 

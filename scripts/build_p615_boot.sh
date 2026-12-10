@@ -188,21 +188,18 @@ fi
 
 popd >/dev/null
 
-# Use stock SM-P615 vbmeta.img (flags=0, algorithm=NONE) because Samsung Exynos 9611
-# bootloader rejects vbmeta images with VERIFICATION_DISABLED (flags=3).
-if [ -f "${ASSETS_DIR}/vbmeta.img" ]; then
-    cp -f "${ASSETS_DIR}/vbmeta.img" "${OUT_DIR}/vbmeta_disabled.img"
-else
-    python3 - <<PYEOF
-data = bytearray(4096)
+# Generate blank 65536-byte AVB0 vbmeta (flags=0, algorithm=NONE) without Samsung footer.
+# Copying signed stock SM-P615 vbmeta fails with 'invalid vbmeta header (6)', while flags=3
+# triggers 'OK_NOT_SIGNED (3) / VERIFICATION_DISABLED bit is set' on Exynos 9611 bootloader.
+python3 - <<PYEOF
+data = bytearray(65536)
 data[0:4] = b'AVB0'
 data[7] = 1
-data[123] = 0
-data[128:140] = b'avbtool 1.2\x00'
+data[128:142] = b'avbtool 1.2.0\x00'
 with open("${OUT_DIR}/vbmeta_disabled.img", "wb") as f:
     f.write(data)
 PYEOF
-fi
+echo "Generated 65536-byte empty AVB0 vbmeta -> ${OUT_DIR}/vbmeta_disabled.img"
 
 echo "Built SM-P615 boot.img -> ${OUT_DIR}/boot.img"
 echo "Built vbmeta_disabled.img -> ${OUT_DIR}/vbmeta_disabled.img"

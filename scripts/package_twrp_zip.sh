@@ -124,6 +124,36 @@ PYEOF
         echo "Updated /vendor/etc/fstab.exynos9611 (${OUTPUT_FILESYSTEM}, /data=ext4)"
     fi
 
+    # Upgrade stock SM-P615 Audio HIDL manifest 5.0 -> 6.0 for Android 16 compatibility_matrix.6.xml
+    # Stock SM-P615 vendor already ships android.hardware.audio@6.0-impl.so and audio.effect@6.0-impl.so.
+    if [ -f "${MNT_VND}/etc/vintf/manifest.xml" ] && \
+       { [ -f "${MNT_VND}/lib/hw/android.hardware.audio@6.0-impl.so" ] || [ -f "${MNT_VND}/lib64/hw/android.hardware.audio@6.0-impl.so" ]; } && \
+       { [ -f "${MNT_VND}/lib/hw/android.hardware.audio.effect@6.0-impl.so" ] || [ -f "${MNT_VND}/lib64/hw/android.hardware.audio.effect@6.0-impl.so" ]; }; then
+        sudo python3 - "${MNT_VND}/etc/vintf/manifest.xml" <<'PYEOF'
+import re
+import sys
+
+manifest_path = sys.argv[1]
+txt = open(manifest_path, 'r', encoding='utf-8', errors='replace').read()
+targets = ('<name>android.hardware.audio</name>', '<name>android.hardware.audio.effect</name>')
+
+def upgrade_audio_hal(match):
+    block = match.group(0)
+    if any(t in block for t in targets):
+        block = block.replace('<version>5.0</version>', '<version>6.0</version>')
+        block = block.replace('@5.0::', '@6.0::')
+    return block
+
+new_txt = re.sub(r'<hal\b[\s\S]*?</hal>', upgrade_audio_hal, txt)
+if new_txt != txt:
+    with open(manifest_path, 'r+', encoding='utf-8') as f:
+        f.seek(0)
+        f.write(new_txt)
+        f.truncate()
+    print("Upgraded /vendor/etc/vintf/manifest.xml audio HALs 5.0 -> 6.0")
+PYEOF
+    fi
+
     # Update ro.vndk.version in-place if system_ext lacks vndk.v33.apex
     DETECTED_VNDK="33"
     if [ -f "${OUT_DIR}/detected_vndk.txt" ]; then
@@ -152,8 +182,12 @@ PYEOF
         fi
     fi
 
-    # Optional host secilc check (non-fatal in case host secilc predates Android 16 CIL syntax)
-    if command -v secilc >/dev/null 2>&1 && [ -d "$CIL_STAGE" ]; then
+    # Compile & install precompiled_sepolicy in CI (fails build fast if any CIL issue remains)
+    if ! command -v secilc >/dev/null 2>&1; then
+        echo "Error: secilc not found on host; cannot validate/precompile SELinux CILs!"
+        exit 1
+    fi
+    if [ -d "$CIL_STAGE" ]; then
         CIL_INPUTS=()
         for cf in "${CIL_STAGE}"/*.cil; do
             [ -f "$cf" ] && CIL_INPUTS+=("$cf")
@@ -161,16 +195,31 @@ PYEOF
         for vf in "${MNT_VND}/etc/selinux/plat_pub_versioned.cil" "${MNT_VND}/etc/selinux/vendor_sepolicy.cil"; do
             [ -f "$vf" ] && CIL_INPUTS+=("$vf")
         done
-        echo "Validating SELinux CIL compilation in CI (${#CIL_INPUTS[@]} files)..."
-        secilc -m -M true -G -N -c 31 -o "${STAGE_DIR}/test_sepolicy" -f /dev/null "${CIL_INPUTS[@]}" || \
-            echo "Warning: host secilc check returned non-zero (target /system/bin/secilc will compile at boot)."
-        rm -f "${STAGE_DIR}/test_sepolicy"
+        echo "Compiling SELinux CIL policy in CI (${#CIL_INPUTS[@]} files)..."
+        secilc -m -M true -G -N -c 31 -o "${STAGE_DIR}/precompiled_sepolicy" -f /dev/null "${CIL_INPUTS[@]}"
+        sudo cp -f "${STAGE_DIR}/precompiled_sepolicy" "${MNT_VND}/etc/selinux/precompiled_sepolicy"
+        sudo chmod 0644 "${MNT_VND}/etc/selinux/precompiled_sepolicy"
+        if command -v setfattr >/dev/null 2>&1; then
+            sudo setfattr -n security.selinux -v "u:object_r:vendor_configs_file:s0" "${MNT_VND}/etc/selinux/precompiled_sepolicy"
+        fi
+        for sha_name in plat_sepolicy_and_mapping.sha256 system_ext_sepolicy_and_mapping.sha256 product_sepolicy_and_mapping.sha256; do
+            if [ -f "${CIL_STAGE}/${sha_name}" ]; then
+                dst="${MNT_VND}/etc/selinux/precompiled_sepolicy.${sha_name}"
+                sudo cp -f "${CIL_STAGE}/${sha_name}" "$dst"
+                sudo chmod 0644 "$dst"
+                if command -v setfattr >/dev/null 2>&1; then
+                    sudo setfattr -n security.selinux -v "u:object_r:vendor_configs_file:s0" "$dst"
+                fi
+            fi
+        done
+        rm -f "${STAGE_DIR}/precompiled_sepolicy"
+        echo "Installed precompiled_sepolicy ($(stat -c%s "${MNT_VND}/etc/selinux/precompiled_sepolicy") bytes) into /vendor/etc/selinux/"
     fi
 
     sync
     sudo umount "$MNT_VND"
     rmdir "$MNT_VND"
-    echo "Updated vendor.img and cleaned stale /vendor/etc/selinux/precompiled_sepolicy*"
+    echo "Updated vendor.img with SM-P615 audio HAL 6.0 & precompiled_sepolicy"
 fi
 
 # Verify required partition images exist and convert any sparse images to raw
