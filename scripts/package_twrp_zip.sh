@@ -41,6 +41,11 @@ done
 
 # Patch odm.img: remove stale precompiled_sepolicy so init uses /vendor or compiles fresh
 if [ -f "${OUT_DIR}/odm.img" ]; then
+    set +e
+    e2fsck -fy -E unshare_blocks "${OUT_DIR}/odm.img"
+    rc=$?
+    set -e
+    [ "$rc" -le 2 ] || { echo "e2fsck odm.img failed with rc=$rc"; exit "$rc"; }
     MNT_ODM="${STAGE_DIR}/mnt_odm"
     mkdir -p "$MNT_ODM"
     sudo mount -o loop,rw "${OUT_DIR}/odm.img" "$MNT_ODM"
@@ -53,6 +58,18 @@ fi
 
 # Patch vendor.img: fstab.exynos9611, VNDK fallback (if v33 absent), SELinux validation
 if [ -f "${OUT_DIR}/vendor.img" ]; then
+    # Unshare ext4 deduplicated blocks & expand vendor.img by 16MB so edits never hit ENOSPC
+    set +e
+    e2fsck -fy -E unshare_blocks "${OUT_DIR}/vendor.img"
+    rc=$?
+    set -e
+    [ "$rc" -le 2 ] || { echo "e2fsck vendor.img failed with rc=$rc"; exit "$rc"; }
+    VND_CUR_SZ=$(stat -c%s "${OUT_DIR}/vendor.img")
+    VND_NEW_SZ=$(( ((VND_CUR_SZ + 16 * 1024 * 1024) / 4096) * 4096 ))
+    truncate -s "$VND_NEW_SZ" "${OUT_DIR}/vendor.img"
+    resize2fs "${OUT_DIR}/vendor.img"
+    echo "Resized vendor.img: ${VND_CUR_SZ} -> ${VND_NEW_SZ} bytes"
+
     MNT_VND="${STAGE_DIR}/mnt_vnd"
     mkdir -p "$MNT_VND"
     sudo mount -o loop,rw "${OUT_DIR}/vendor.img" "$MNT_VND"
