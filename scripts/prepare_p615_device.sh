@@ -153,19 +153,19 @@ if [ -d "${STOCK_FW_DIR}/system/system/media" ]; then
         -exec cp -f {} "${DEVICE_DIR}/Stock/system/system/media/" \;
 fi
 
-# Preserve stock SM-P615 com.android.vndk.v33.apex (required by SM-P615 vendor v33 binaries:
-# vndservicemanager, audio HAL, libGLES_mali, etc.; SM-P625 only ships v31).
+# Preserve VNDK v33 APEX required by SM-P615 vendor v33 binaries (vndservicemanager, audio HAL, libGLES_mali).
+# Stock SM-P615 Android 13 ships unversioned vndk.current; One UI 8 linkerconfig requires com.android.vndk.v33.apex.
+VNDK33_SHA256="caf271b4d8c2d3318b81caad2e72d829d883dae0691fb52485dc949c8a2c358c"
+VNDK33_URL="https://github.com/Rishabh980-cr/SM-P615-OneUI8-Builder/releases/download/vndk-v33/com.android.vndk.v33.apex"
 VNDK33_SRC="$(find "${STOCK_FW_DIR}" -name 'com.android.vndk.v33.apex' -type f -print -quit 2>/dev/null || true)"
-if [ -z "$VNDK33_SRC" ] && [ -f "${STOCK_FW_DIR}/system_ext.img" ]; then
-    EXTRACT_FIRMWARE_IMG "$STOCK_FW_DIR" "system_ext"
-    VNDK33_SRC="$(find "${STOCK_FW_DIR}" -name 'com.android.vndk.v33.apex' -type f -print -quit 2>/dev/null || true)"
+if [ -n "$VNDK33_SRC" ] && [ -f "$VNDK33_SRC" ]; then
+    cp -f "$VNDK33_SRC" "${ASSETS_DIR}/com.android.vndk.v33.apex"
+else
+    echo "Downloading verified Exynos 9611 com.android.vndk.v33.apex..."
+    curl -fsSL "$VNDK33_URL" -o "${ASSETS_DIR}/com.android.vndk.v33.apex"
+    echo "${VNDK33_SHA256}  ${ASSETS_DIR}/com.android.vndk.v33.apex" | sha256sum -c -
 fi
-if [ -z "$VNDK33_SRC" ] || [ ! -f "$VNDK33_SRC" ]; then
-    echo "Error: Stock SM-P615 firmware is missing com.android.vndk.v33.apex!"
-    exit 1
-fi
-cp -f "$VNDK33_SRC" "${ASSETS_DIR}/com.android.vndk.v33.apex"
-echo "Preserved SM-P615 VNDK v33 APEX ($(stat -c%s "${ASSETS_DIR}/com.android.vndk.v33.apex") bytes) -> ${ASSETS_DIR}/com.android.vndk.v33.apex"
+echo "Prepared SM-P615 VNDK v33 APEX ($(stat -c%s "${ASSETS_DIR}/com.android.vndk.v33.apex") bytes) -> ${ASSETS_DIR}/com.android.vndk.v33.apex"
 
 # Clean up temporary extracted stock system/product to save disk space
 rm -rf "$STOCK_FW_DIR"
