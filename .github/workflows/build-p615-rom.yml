@@ -14,14 +14,14 @@ on:
         default: "SM-P625"
 
       TARGET_CSC_OR_URL:
-        description: "Source CSC code (e.g., EUX) or direct firmware download URL"
+        description: "Source CSC code (ARO stays on One UI 8 / Android 16) or direct firmware download URL"
         required: true
-        default: "EUX"
+        default: "ARO"
 
       TARGET_FW_VERSION:
-        description: "Optional specific target firmware version (PDA/CSC/MODEM)"
+        description: "Pinned One UI 8 (Android 16) firmware version (avoid OS17)"
         required: false
-        default: ""
+        default: "P625XXS7CYK1/P625OXM7CYK1/P625XXS7CYK1/P625XXS7CYK1"
 
       BUILD_KERNEL:
         description: "Compile LineageOS exynos9611-gta4xl kernel + dtbo + patched boot.img"
@@ -136,7 +136,7 @@ jobs:
             p7zip-full lz4 liblz4-1 liblz4-dev libzstd1 libzstd-dev build-essential \
             android-sdk-libsparse-utils f2fs-tools fuse2fs fuse e2fsprogs erofs-utils \
             python3 python3-pip zipalign unzip openjdk-21-jdk jq perl xxd kmod \
-            curl wget brotli pv bc cpio xz-utils \
+            curl wget brotli pv bc cpio xz-utils attr secilc \
             clang lld llvm gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi \
             binutils-aarch64-linux-gnu bison flex libssl-dev libelf-dev \
             device-tree-compiler swig libncurses-dev
@@ -188,7 +188,8 @@ jobs:
           bash "$BUILDER_DIR/scripts/build_p615_boot.sh" \
             "$QUANTUM_DIR" \
             "$BUILDER_DIR" \
-            "$OUT_DIR"
+            "$OUT_DIR" \
+            "$OUTPUT_FILESYSTEM"
 
       - name: Download target One UI 8 firmware (${{ inputs.TARGET_DEVICE }})
         working-directory: ${{ env.QUANTUM_DIR }}
@@ -261,6 +262,9 @@ jobs:
           BUILD_PROP "$FIRM_DIR" "system" "ro.telephony.sim_slots.count" "${{ inputs.SIM_SLOTS_COUNT }}"
           BUILD_PROP "$FIRM_DIR" "system" "ro.radio.noril" "no"
 
+          # Clean SELinux CILs (heatmap_default, nlmsg xperms) & record shipped VNDK version
+          bash "$BUILDER_DIR/scripts/patch_p615_cil.sh" "$FIRM_DIR" "$OUT_DIR"
+
       - name: Build partition images & TWRP flashable zip
         working-directory: ${{ env.QUANTUM_DIR }}
         run: |
@@ -274,7 +278,8 @@ jobs:
           bash "$BUILDER_DIR/scripts/package_twrp_zip.sh" \
             "$QUANTUM_DIR" \
             "$BUILDER_DIR" \
-            "$OUT_DIR"
+            "$OUT_DIR" \
+            "$OUTPUT_FILESYSTEM"
 
       - name: Upload SM-P615 ROM artifact
         uses: actions/upload-artifact@v4

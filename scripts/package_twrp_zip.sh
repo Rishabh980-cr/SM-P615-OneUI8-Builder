@@ -1,20 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build SM-P615 super.img (combining QuantumROM system/product/system_ext with
-# SM-P615 stock vendor/odm) and package a TWRP-flashable ZIP + Odin TAR.
+# Patch SM-P615 vendor.img & odm.img for flashed filesystem/fstab/SELinux compatibility,
+# build SM-P615 super.img, and package a TWRP/OrangeFox-flashable ZIP.
 
 if [ "$#" -lt 3 ]; then
-    echo "Usage: $0 <QUANTUM_DIR> <BUILDER_DIR> <OUT_DIR>"
+    echo "Usage: $0 <QUANTUM_DIR> <BUILDER_DIR> <OUT_DIR> [OUTPUT_FILESYSTEM]"
     exit 1
 fi
 
 QUANTUM_DIR="$(realpath "$1")"
 BUILDER_DIR="$(realpath "$2")"
 OUT_DIR="$(realpath "$3")"
+OUTPUT_FILESYSTEM="${4:-${OUTPUT_FILESYSTEM:-erofs}}"
 
 ASSETS_DIR="${QUANTUM_DIR}/P615_ASSETS"
 STAGE_DIR="${QUANTUM_DIR}/STAGE_P615"
+CIL_STAGE="${OUT_DIR}/p615_cil_stage"
 LPMAKE="${QUANTUM_DIR}/bin/lp/lpmake"
 chmod +x "$LPMAKE"
 
@@ -27,6 +29,132 @@ for part in vendor odm; do
         cp -f "${ASSETS_DIR}/${part}.img" "${OUT_DIR}/${part}.img"
     fi
 done
+
+# Ensure raw images before patching
+for part in vendor odm; do
+    img="${OUT_DIR}/${part}.img"
+    if [ -f "$img" ] && file -b "$img" | grep -q "Android sparse image"; then
+        simg2img "$img" "${img}.raw"
+        mv -f "${img}.raw" "$img"
+    fi
+done
+
+# Patch odm.img: remove stale precompiled_sepolicy so init uses /vendor or compiles fresh
+if [ -f "${OUT_DIR}/odm.img" ]; then
+    MNT_ODM="${STAGE_DIR}/mnt_odm"
+    mkdir -p "$MNT_ODM"
+    sudo mount -o loop,rw "${OUT_DIR}/odm.img" "$MNT_ODM"
+    sudo rm -f "${MNT_ODM}/etc/selinux/precompiled_sepolicy"*
+    sync
+    sudo umount "$MNT_ODM"
+    rmdir "$MNT_ODM"
+    echo "Cleaned stale /odm/etc/selinux/precompiled_sepolicy*"
+fi
+
+# Patch vendor.img: fstab.exynos9611, VNDK fallback (if v33 absent), SELinux validation
+if [ -f "${OUT_DIR}/vendor.img" ]; then
+    MNT_VND="${STAGE_DIR}/mnt_vnd"
+    mkdir -p "$MNT_VND"
+    sudo mount -o loop,rw "${OUT_DIR}/vendor.img" "$MNT_VND"
+
+    # Delete stale stock vendor precompiled_sepolicy* first (frees ~1.6MB and ensures fresh compile)
+    sudo rm -f "${MNT_VND}/etc/selinux/precompiled_sepolicy"*
+
+    # Patch /vendor/etc/fstab.exynos9611 IN-PLACE to preserve SELinux file_context xattrs
+    VND_FSTAB="${MNT_VND}/etc/fstab.exynos9611"
+    if [ -f "$VND_FSTAB" ]; then
+        sudo python3 - "$VND_FSTAB" "$OUTPUT_FILESYSTEM" <<'PYEOF'
+import re
+import sys
+
+fstab_path, out_fs = sys.argv[1], sys.argv[2]
+raw_lines = open(fstab_path, 'r', encoding='utf-8', errors='replace').read().splitlines()
+kept = []
+for line in raw_lines:
+    s = line.strip()
+    if not s or s.startswith('#'):
+        kept.append(line)
+        continue
+    parts = s.split()
+    if len(parts) >= 3:
+        mnt = parts[1]
+        if mnt in ('/system', '/system_ext', '/product', '/vendor', '/odm', '/data'):
+            continue
+        flags = parts[4] if len(parts) >= 5 else ''
+        flags = re.sub(r',?avb_keys=[^,\s]+', '', flags)
+        flags = re.sub(r',?avb=[^,\s]+', '', flags)
+        flags = re.sub(r'(^|,)avb(,|$)', r'\1', flags).strip(',')
+        if len(parts) >= 5:
+            parts[4] = flags or 'defaults'
+        kept.append('\t'.join(parts))
+    else:
+        kept.append(line)
+
+kept.extend([
+    f'system\t/system\t{out_fs}\tro\twait,logical,first_stage_mount',
+    f'product\t/product\t{out_fs}\tro\twait,logical,first_stage_mount',
+    'vendor\t/vendor\text4\tro,barrier=1\twait,logical,first_stage_mount',
+    'odm\t/odm\text4\tro,errors=panic\twait,logical,first_stage_mount',
+    '/dev/block/by-name/userdata\t/data\text4\tnoatime,nosuid,nodev,noauto_da_alloc,discard,journal_checksum,data=ordered,errors=panic\tlatemount,wait,check,reservedsize=128M',
+])
+
+new_txt = '\n'.join(kept) + '\n'
+with open(fstab_path, 'r+', encoding='utf-8') as f:
+    f.seek(0)
+    f.write(new_txt)
+    f.truncate()
+PYEOF
+        echo "Updated /vendor/etc/fstab.exynos9611 (${OUTPUT_FILESYSTEM}, /data=ext4)"
+    fi
+
+    # Update ro.vndk.version in-place if system_ext lacks vndk.v33.apex
+    DETECTED_VNDK="33"
+    if [ -f "${OUT_DIR}/detected_vndk.txt" ]; then
+        DETECTED_VNDK="$(tr -d '[:space:]' < "${OUT_DIR}/detected_vndk.txt")"
+    fi
+    if [ "$DETECTED_VNDK" != "33" ] && [ -f "${MNT_VND}/build.prop" ]; then
+        echo "Adjusting vendor ro.vndk.version -> ${DETECTED_VNDK} and checking health-V1-ndk.so"
+        sudo python3 - "${MNT_VND}/build.prop" "$DETECTED_VNDK" <<'PYEOF'
+import re
+import sys
+
+prop_path, vndk = sys.argv[1], sys.argv[2]
+txt = open(prop_path, 'r', encoding='utf-8', errors='replace').read()
+new_txt = re.sub(r'^ro\.vndk\.version=.*$', f'ro.vndk.version={vndk}', txt, flags=re.M)
+with open(prop_path, 'r+', encoding='utf-8') as f:
+    f.seek(0)
+    f.write(new_txt)
+    f.truncate()
+PYEOF
+        if [ ! -f "${MNT_VND}/lib64/android.hardware.health-V1-ndk.so" ] && [ -f "${CIL_STAGE}/health_ndk_64.so" ]; then
+            sudo cp -f "${CIL_STAGE}/health_ndk_64.so" "${MNT_VND}/lib64/android.hardware.health-V1-ndk.so"
+            sudo chmod 0644 "${MNT_VND}/lib64/android.hardware.health-V1-ndk.so"
+            if command -v setfattr >/dev/null 2>&1; then
+                sudo setfattr -n security.selinux -v "u:object_r:vendor_file:s0" "${MNT_VND}/lib64/android.hardware.health-V1-ndk.so"
+            fi
+        fi
+    fi
+
+    # Optional host secilc check (non-fatal in case host secilc predates Android 16 CIL syntax)
+    if command -v secilc >/dev/null 2>&1 && [ -d "$CIL_STAGE" ]; then
+        CIL_INPUTS=()
+        for cf in "${CIL_STAGE}"/*.cil; do
+            [ -f "$cf" ] && CIL_INPUTS+=("$cf")
+        done
+        for vf in "${MNT_VND}/etc/selinux/plat_pub_versioned.cil" "${MNT_VND}/etc/selinux/vendor_sepolicy.cil"; do
+            [ -f "$vf" ] && CIL_INPUTS+=("$vf")
+        done
+        echo "Validating SELinux CIL compilation in CI (${#CIL_INPUTS[@]} files)..."
+        secilc -m -M true -G -N -c 31 -o "${STAGE_DIR}/test_sepolicy" -f /dev/null "${CIL_INPUTS[@]}" || \
+            echo "Warning: host secilc check returned non-zero (target /system/bin/secilc will compile at boot)."
+        rm -f "${STAGE_DIR}/test_sepolicy"
+    fi
+
+    sync
+    sudo umount "$MNT_VND"
+    rmdir "$MNT_VND"
+    echo "Updated vendor.img and cleaned stale /vendor/etc/selinux/precompiled_sepolicy*"
+fi
 
 # Verify required partition images exist and convert any sparse images to raw
 PARTITIONS=""

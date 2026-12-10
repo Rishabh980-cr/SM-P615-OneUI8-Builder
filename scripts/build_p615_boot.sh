@@ -5,13 +5,14 @@ set -euo pipefail
 # SM-P615 boot.img with patched fstab.exynos9611 (unencrypted, AVB-disabled).
 
 if [ "$#" -lt 3 ]; then
-    echo "Usage: $0 <QUANTUM_DIR> <BUILDER_DIR> <OUT_DIR>"
+    echo "Usage: $0 <QUANTUM_DIR> <BUILDER_DIR> <OUT_DIR> [OUTPUT_FILESYSTEM]"
     exit 1
 fi
 
 QUANTUM_DIR="$(realpath "$1")"
 BUILDER_DIR="$(realpath "$2")"
 OUT_DIR="$(realpath "$3")"
+OUTPUT_FILESYSTEM="${4:-${OUTPUT_FILESYSTEM:-erofs}}"
 
 ASSETS_DIR="${QUANTUM_DIR}/P615_ASSETS"
 KERNEL_WORK="${QUANTUM_DIR}/KERNEL_BUILD"
@@ -114,23 +115,50 @@ if [ -f "${KERNEL_WORK}/dtb.img" ]; then
 fi
 
 # Patch fstab.exynos9611 in ramdisk: remove avb verification flags & fileencryption,
-# and add EROFS entries alongside ext4 for dynamic partitions
+# ensure single clean mount entries matching our flashed filesystems (no duplicates!)
 FSTAB_PATH="$(find "${AIK_WORK}/ramdisk" -name 'fstab.exynos9611' | head -n1)"
 if [ -n "$FSTAB_PATH" ]; then
-    echo "Patching $FSTAB_PATH"
-    sed -i -E 's/,?avb_keys=[^,\t ]+//g' "$FSTAB_PATH"
-    sed -i -E 's/,?avb=[^,\t ]+//g' "$FSTAB_PATH"
-    sed -i -E 's/,?avb([,\t ]|$)/\1/g' "$FSTAB_PATH"
-    sed -i -E 's/,?fileencryption=[^,\t ]+//g' "$FSTAB_PATH"
-    sed -i -E 's/,?metadata_encryption=[^,\t ]+//g' "$FSTAB_PATH"
-    sed -i -E 's/,?inlinecrypt//g' "$FSTAB_PATH"
-    sed -i -E 's|,wait,check,quota|,wait,check|g' "$FSTAB_PATH"
+    echo "Patching $FSTAB_PATH (OUTPUT_FILESYSTEM=${OUTPUT_FILESYSTEM})"
+    python3 - "$FSTAB_PATH" "$OUTPUT_FILESYSTEM" <<'PYEOF'
+import re
+import sys
 
-    for part in system system_ext vendor product odm; do
-        if ! grep -Eq "^${part}[[:space:]]+/${part}[[:space:]]+erofs" "$FSTAB_PATH"; then
-            printf '%s\t/%s\terofs\tro\twait,logical,first_stage_mount\n' "$part" "$part" >> "$FSTAB_PATH"
-        fi
-    done
+fstab_path, out_fs = sys.argv[1], sys.argv[2]
+raw_lines = open(fstab_path, 'r', encoding='utf-8', errors='replace').read().splitlines()
+kept = []
+for line in raw_lines:
+    s = line.strip()
+    if not s or s.startswith('#'):
+        kept.append(line)
+        continue
+    parts = s.split()
+    if len(parts) >= 3:
+        mnt = parts[1]
+        if mnt in ('/system', '/system_ext', '/product', '/vendor', '/odm', '/data'):
+            continue
+        # Strip avb flags from /prism, /optics, etc.
+        flags = parts[4] if len(parts) >= 5 else ''
+        flags = re.sub(r',?avb_keys=[^,\s]+', '', flags)
+        flags = re.sub(r',?avb=[^,\s]+', '', flags)
+        flags = re.sub(r'(^|,)avb(,|$)', r'\1', flags).strip(',')
+        if len(parts) >= 5:
+            parts[4] = flags or 'defaults'
+        kept.append('\t'.join(parts))
+    else:
+        kept.append(line)
+
+kept.extend([
+    f'system\t/system\t{out_fs}\tro\twait,logical,first_stage_mount',
+    f'product\t/product\t{out_fs}\tro\twait,logical,first_stage_mount',
+    'vendor\t/vendor\text4\tro,barrier=1\twait,logical,first_stage_mount',
+    'odm\t/odm\text4\tro,errors=panic\twait,logical,first_stage_mount',
+    '/dev/block/by-name/userdata\t/data\text4\tnoatime,nosuid,nodev,noauto_da_alloc,discard,journal_checksum,data=ordered,errors=panic\tlatemount,wait,check,reservedsize=128M',
+])
+
+with open(fstab_path, 'w', encoding='utf-8') as f:
+    f.write('\n'.join(kept) + '\n')
+print(open(fstab_path).read())
+PYEOF
 fi
 
 echo "=== [5/5] Repacking SM-P615 boot.img via AIK ==="
@@ -160,18 +188,21 @@ fi
 
 popd >/dev/null
 
-# Also generate vbmeta_disabled.img (4096-byte AVB0 header with flags=3)
-python3 - <<PYEOF
+# Use stock SM-P615 vbmeta.img (flags=0, algorithm=NONE) because Samsung Exynos 9611
+# bootloader rejects vbmeta images with VERIFICATION_DISABLED (flags=3).
+if [ -f "${ASSETS_DIR}/vbmeta.img" ]; then
+    cp -f "${ASSETS_DIR}/vbmeta.img" "${OUT_DIR}/vbmeta_disabled.img"
+else
+    python3 - <<PYEOF
 data = bytearray(4096)
 data[0:4] = b'AVB0'
-# avb_version_major=1, minor=0 (offset 4, 8)
 data[7] = 1
-# flags at offset 123 (big-endian uint32 at 120..124) -> 3 (verification + hashtree disabled)
-data[123] = 3
+data[123] = 0
 data[128:140] = b'avbtool 1.2\x00'
 with open("${OUT_DIR}/vbmeta_disabled.img", "wb") as f:
     f.write(data)
 PYEOF
+fi
 
 echo "Built SM-P615 boot.img -> ${OUT_DIR}/boot.img"
 echo "Built vbmeta_disabled.img -> ${OUT_DIR}/vbmeta_disabled.img"

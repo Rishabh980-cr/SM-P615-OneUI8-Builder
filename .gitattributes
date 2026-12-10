@@ -1,6 +1,5 @@
-* text=auto
+* text=auto eol=lf
 *.sh text eol=lf
-*.cfg text eol=lf
+*.py text eol=lf
+*.yml text eol=lf
 update-binary text eol=lf
-updater-script text eol=lf
-p615_config text eol=lf
