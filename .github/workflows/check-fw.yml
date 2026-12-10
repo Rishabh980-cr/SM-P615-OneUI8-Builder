@@ -1,0 +1,38 @@
+name: Check One UI 8 Firmware Availability
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Clone QuantumROM for samloader
+        run: |
+          git clone --depth=1 https://github.com/MerPen44/QuantumROM.git quantum
+          sudo apt-get update -qq && sudo apt-get install -y -qq python3-pip curl
+          # Find samloader path in QuantumROM
+          find quantum -maxdepth 4 -iname "*samloader*"
+
+      - name: Check SM-P625 & SM-P620 CSCs and archive.org OTA
+        run: |
+          SAMLOADER="$(find quantum -type f -name 'samloader' -o -name '*.py' | grep -i samloader | head -n1)"
+          echo "samloader: $SAMLOADER"
+          grep -n "samloader=" quantum/scripts/QuantumRom.sh || true
+          # Install samloader if needed
+          if [ -x quantum/bin/samloader/samloader ] || [ -f quantum/scripts/QuantumRom.sh ]; then
+            export QT_DIR="$(pwd)/quantum"
+            SAM_BIN="$(grep -m1 'samloader=' quantum/scripts/QuantumRom.sh | cut -d= -f2- | tr -d '\"')"
+            echo "SAM_BIN raw: $SAM_BIN"
+          fi
+          pip3 install -q git+https://github.com/martinetd/samloader.git || true
+          for model in SM-P625 SM-P620; do
+            for csc in EUX INS XXV XSG XSA TPA ZTO THO BTU KOO ARO XEF DBT XME TUR SER; do
+              ver="$(samloader -m "$model" -r "$csc" checkupdate 2>/dev/null || python3 -m samloader -m "$model" -r "$csc" checkupdate 2>/dev/null || true)"
+              echo "$model $csc => $ver"
+            done
+          done
+          echo "--- Test archive.org OneUI8-for-P610 Beta 6 headers ---"
+          curl -sIL "https://archive.org/download/galaxy-port-beta-6-sm-p-610-one-ui-8-ota/GalaxyPort-Beta6-SM-P610-OneUI8-OTA.zip" | grep -iE "HTTP/|location:|content-length:" | tail -n 10
+          echo "--- Test samloader download auth on P625XXSDCZI3 ---"
+          samloader -m SM-P625 -r EUX -v "P625XXSDCZI3/P625OXMDCZI3/P625XXSDCZI3/P625XXSDCZI3" download -O /tmp/test_dl --dry-run 2>&1 || true
