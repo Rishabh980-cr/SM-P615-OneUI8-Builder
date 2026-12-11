@@ -155,7 +155,7 @@ fi
 
 # Preserve VNDK v33 APEX required by SM-P615 vendor v33 binaries (vndservicemanager, audio HAL, libGLES_mali).
 # Stock SM-P615 Android 13 ships unversioned vndk.current; One UI 8 linkerconfig requires com.android.vndk.v33.apex.
-VNDK33_SHA256="caf271b4d8c2d3318b81caad2e72d829d883dae0691fb52485dc949c8a2c358c"
+VNDK33_SHA256="4a5fcea314af053296c8c18905efc985e482898eee4703a69a1e2df9a498a97e"
 VNDK33_URL="https://github.com/Rishabh980-cr/SM-P615-OneUI8-Builder/releases/download/vndk-v33/com.android.vndk.v33.apex"
 VNDK33_SRC="$(find "${STOCK_FW_DIR}" -name 'com.android.vndk.v33.apex' -type f -print -quit 2>/dev/null || true)"
 if [ -n "$VNDK33_SRC" ] && [ -f "$VNDK33_SRC" ]; then
@@ -165,6 +165,18 @@ else
     curl -fsSL "$VNDK33_URL" -o "${ASSETS_DIR}/com.android.vndk.v33.apex"
     echo "${VNDK33_SHA256}  ${ASSETS_DIR}/com.android.vndk.v33.apex" | sha256sum -c -
 fi
+python3 - "${ASSETS_DIR}/com.android.vndk.v33.apex" <<'PYEOF'
+import sys, zipfile
+p = sys.argv[1]
+with zipfile.ZipFile(p) as z:
+    info = z.getinfo('apex_payload.img')
+    assert info.compress_type == 0, f"apex_payload.img must be stored uncompressed: {info.compress_type}"
+    assert info.header_offset >= 0, f"Invalid header offset: {info.header_offset}"
+    with z.open('apex_payload.img') as f:
+        hdr = f.read(2048)
+    assert hdr[1080:1082] == b'\x53\xef', "Missing ext4 superblock magic in apex_payload.img"
+print(f"Verified APEX package structure: {p} (payload={info.file_size} bytes, ext4 OK)")
+PYEOF
 echo "Prepared SM-P615 VNDK v33 APEX ($(stat -c%s "${ASSETS_DIR}/com.android.vndk.v33.apex") bytes) -> ${ASSETS_DIR}/com.android.vndk.v33.apex"
 
 # Clean up temporary extracted stock system/product to save disk space
